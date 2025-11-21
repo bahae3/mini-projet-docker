@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Notes App</title>
+</head>
+<body>
+    <h1>Mes Notes</h1>
+    <input type="text" id="noteInput" placeholder="Nouvelle note">
+    <button onclick="addNote()">Ajouter</button>
+    <ul id="notesList"></ul>
+
+    <script>
+        // L'URL sera remplacée dynamiquement ou fixée.
+        // Pour simplifier, on utilise un chemin relatif géré par Ingress
+        const API_URL = "/api";
+
+        async function loadNotes() {
+            const response = await fetch(`${API_URL}/notes`);
+            const notes = await response.json();
+            const list = document.getElementById('notesList');
+            list.innerHTML = '';
+            notes.forEach(note => {
+                const li = document.createElement('li');
+                li.textContent = note;
+                list.appendChild(li);
+            });
+        }
+
+        async function addNote() {
+            const content = document.getElementById('noteInput').value;
+            await fetch(`${API_URL}/add`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({content})
+            });
+            document.getElementById('noteInput').value = '';
+            loadNotes();
+        }
+        loadNotes();
+    </script>
+</body>
+</html>

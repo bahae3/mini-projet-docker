@@ -1,0 +1,107 @@
+---
+- name: Déploiement complet NotesApp sur WSL2/Minikube
+  hosts: localhost
+  connection: local
+  become: yes
+  vars:
+    project_root: "../"
+
+  tasks:
+    # --- ÉTAPE 1 : INSTALLATION DES OUTILS [cite: 36] ---
+    - name: Mise à jour du cache APT
+      apt:
+        update_cache: yes
+
+    - name: Installation des dépendances de base
+      apt:
+        name:
+          - curl
+          - wget
+          - apt-transport-https
+          - gnupg
+          - lsb-release
+          - git
+          - python3-pip
+        state: present
+
+    - name: Installation de Docker (si absent)
+      shell: |
+        curl -fsSL https://get.docker.com -o get-docker.sh
+        sh get-docker.sh
+      args:
+        creates: /usr/bin/docker
+
+    - name: Installation de Kubectl
+      shell: |
+        curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+        install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+      args:
+        creates: /usr/local/bin/kubectl
+
+    - name: Installation de Minikube
+      shell: |
+        curl -LO https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
+        install minikube-linux-amd64 /usr/local/bin/minikube
+      args:
+        creates: /usr/local/bin/minikube
+
+    - name: Installation de Terraform
+      shell: |
+        wget -O- https://apt.releases.hashicorp.com/gpg | gpg --dearmor | tee /usr/share/keyrings/hashicorp-archive-keyring.gpg
+        echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/hashicorp.list
+        apt update && apt install terraform -y
+      args:
+        creates: /usr/bin/terraform
+
+    # --- ÉTAPE 2 : DÉMARRAGE ET CONFIGURATION CLUSTER [cite: 4, 16] ---
+    - name: Démarrage de Minikube (Driver Docker)
+      become: no
+      shell: minikube start --driver=docker --force
+      register: minikube_start
+      changed_when: "'Done' in minikube_start.stdout"
+
+    - name: Activation de l'Ingress Controller Nginx
+      become: no
+      shell: minikube addons enable ingress
+
+    - name: Récupération de l'adresse IP Minikube
+      become: no
+      command: minikube ip
+      register: minikube_ip
+      changed_when: false
+
+    # --- ÉTAPE 3 : CONSTRUCTION DES IMAGES (Build Local) [cite: 21] ---
+    # On construit directement dans le Docker de Minikube pour éviter GitLab/Registry pour ce test local
+    - name: Build de l'image API dans Minikube
+      become: no
+      shell: |
+        eval $(minikube -p minikube docker-env)
+        docker build -t notes-api:latest {{ project_root }}/app/api
+
+    - name: Build de l'image Frontend dans Minikube
+      become: no
+      shell: |
+        eval $(minikube -p minikube docker-env)
+        docker build -t notes-frontend:latest {{ project_root }}/app/frontend
+
+    # --- ÉTAPE 4 : DÉPLOIEMENT TERRAFORM [cite: 18, 23] ---
+    - name: Initialisation Terraform
+      become: no
+      shell: terraform init
+      args:
+        chdir: "{{ project_root }}/terraform"
+      environment:
+        TF_VAR_ingress_host: "notes.{{ minikube_ip.stdout }}.nip.io"
+
+    - name: Application Terraform
+      become: no
+      shell: terraform apply -auto-approve
+      args:
+        chdir: "{{ project_root }}/terraform"
+      environment:
+        TF_VAR_ingress_host: "notes.{{ minikube_ip.stdout }}.nip.io"
+
+    # --- ÉTAPE 5 : RÉCUPÉRATION URL [cite: 13, 42] ---
+    - name: Affichage de l'URL
+      debug:
+        msg: "L'application est déployée ! Accessible sur : http://notes.{{ minikube_ip.stdout }}.nip.io (Assurez-vous que 'minikube tunnel' tourne dans un autre terminal)"
